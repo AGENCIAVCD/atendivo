@@ -1,0 +1,5 @@
+node_modules/
+agent/node_modules/
+runtime/node.exe
+dist/
+*.log

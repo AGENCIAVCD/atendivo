@@ -1,0 +1,58 @@
+{
+  "name": "atendivo-windows",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Atendivo — leitura local de conversas profissionais do WhatsApp",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "release:win": "electron-builder --win nsis --x64 --publish always"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "build": {
+    "appId": "com.vcd.atendivo",
+    "productName": "Atendivo",
+    "asar": true,
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "policy.cjs",
+      "update-config.cjs",
+      "release-feed.cjs",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "agent/server", "to": "agent/server", "filter": ["**/*"] },
+      { "from": "agent/node_modules", "to": "agent/node_modules", "filter": ["**/*"] },
+      { "from": "agent/runtime/node.exe", "to": "agent/node.exe" },
+      { "from": "build/icon.ico", "to": "icon.ico" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "Atendivo-Windows-Setup.exe",
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Atendivo",
+      "runAfterFinish": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "publish": [{ "provider": "github", "owner": "AGENCIAVCD", "repo": "atendivo", "releaseType": "release" }]
+  }
+}

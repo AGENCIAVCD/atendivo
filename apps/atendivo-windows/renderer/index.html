@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Atendivo</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="rail">
+      <div class="brand-lockup">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M30.5 5.5C16.693 5.5 5.5 16.693 5.5 30.5S16.693 55.5 30.5 55.5c5.54 0 10.66-1.801 14.805-4.85L56.5 59V30.5c0-13.807-11.193-25-26-25Zm0 36.5c-6.351 0-11.5-5.149-11.5-11.5S24.149 19 30.5 19 42 24.149 42 30.5 36.851 42 30.5 42Z" fill="currentColor" fill-rule="evenodd"/><circle cx="30.5" cy="30.5" r="4.5" fill="#25D366"/></svg>
+        <span>atendivo</span>
+      </div>
+      <div class="rail-separator"></div>
+      <p class="rail-label">Mesa da agência</p>
+      <nav aria-label="Navegação principal">
+        <button class="nav-button active" id="nav-radar" type="button"><span class="nav-icon">↗</span>Radar</button>
+        <button class="nav-button" id="nav-conversations" type="button"><span class="nav-icon">◌</span>Conversas <b id="chat-count">0</b></button>
+      </nav>
+      <div class="rail-foot">
+        <span class="green-dot"></span><span>Leitura local ativa</span>
+      </div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar" id="topbar">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span>Agência · WhatsApp local</div>
+          <h1>Radar</h1>
+          <p class="top-copy">Acompanhe respostas e compromissos sem sair do Atendivo.</p>
+        </div>
+        <div class="top-actions">
+          <span class="connection-pill" id="connection-status"><i></i>Iniciando leitor</span>
+          <button class="icon-button" id="refresh-button" type="button" title="Atualizar a leitura" aria-label="Atualizar a leitura">↻</button>
+          <button class="icon-button" id="update-button" type="button" title="Verificar atualizações" aria-label="Verificar atualizações">⟳</button>
+        </div>
+      </header>
+      <div class="status-line"><span class="status-dot"></span><span id="status-summary">Preparando leitura local…</span><span class="last-scan" id="last-scan"></span></div>
+
+      <section class="view" id="radar-view" aria-labelledby="radar-heading">
+        <div class="pairing-strip">
+          <div class="pairing-copy">
+            <div class="eyebrow subtle">PAREAMENTO DO WHATSAPP</div>
+            <h2 id="radar-heading">Conecte uma vez.<br><em>O Atendivo cuida do resto.</em></h2>
+            <p id="pairing-explainer">Escaneie o QR com seu WhatsApp para iniciar o acompanhamento local. Depois, o Atendivo retoma sozinho quando o computador ligar.</p>
+            <div class="pairing-steps"><span><b>1</b> WhatsApp</span><span class="step-arrow">›</span><span><b>2</b> Aparelhos conectados</span><span class="step-arrow">›</span><span><b>3</b> Conectar aparelho</span></div>
+            <button class="primary-button" id="pair-button" type="button">Atualizar QR</button>
+            <div class="privacy-line"><span class="lock-mark">▣</span>Somente leitura · neste computador · sem enviar mensagens</div>
+          </div>
+          <div class="qr-area" id="qr-area">
+            <div class="qr-frame"><img id="qr-image" alt="QR para conectar o Atendivo ao WhatsApp" hidden><div id="qr-placeholder" class="qr-placeholder"><span class="qr-spinner"></span><span>Preparando QR seguro</span></div></div>
+            <span class="qr-caption" id="qr-caption">Aguardando conexão local…</span>
+          </div>
+          <div class="connected-state" id="connected-state" hidden>
+            <span class="connected-mark">✓</span><strong>WhatsApp conectado</strong><span>O acompanhamento acontece localmente a cada 3 minutos.</span>
+          </div>
+        </div>
+
+        <div class="section-heading">
+          <div><div class="eyebrow subtle">FILA DE DECISÕES</div><h2>O que pede sua atenção</h2></div>
+          <span class="attention-count" id="attention-count">0 pendências</span>
+        </div>
+        <div class="worklist" id="worklist"></div>
+        <div class="footer-note"><span>Escopo profissional: grupos iniciados por <strong>VCD +</strong></span><span id="update-status">Atualizações automáticas habilitadas</span></div>
+      </section>
+
+      <section class="view conversations-view" id="conversations-view" hidden aria-labelledby="conversations-heading">
+        <div class="section-heading conversation-heading">
+          <div><div class="eyebrow subtle">HISTÓRICO LOCAL · SOMENTE LEITURA</div><h2 id="conversations-heading">Conversas profissionais</h2><p>O histórico permanece neste computador. Conversas pessoais não aparecem nesta tela.</p></div>
+          <label class="search-box"><span>⌕</span><input id="group-search" type="search" placeholder="Buscar grupo" aria-label="Buscar grupo"></label>
+        </div>
+        <div class="conversation-workspace">
+          <aside class="group-list" id="group-list" aria-label="Grupos VCD +"></aside>
+          <section class="thread-panel" aria-label="Mensagens do grupo">
+            <div class="thread-heading"><div class="thread-avatar">◌</div><div><h3 id="thread-title">Selecione um grupo</h3><p id="thread-subtitle">Mensagens sincronizadas ficam aqui.</p></div></div>
+            <div class="thread-messages" id="thread-messages"><div class="empty-state"><strong>Aguardando pareamento</strong><span>Escaneie o QR no Radar para carregar os grupos profissionais.</span></div></div>
+            <div class="thread-footnote">Histórico local · até 40 mensagens recentes por grupo</div>
+          </section>
+        </div>
+        <div class="footer-note"><span>O Atendivo não envia mensagens pelo WhatsApp.</span><span>Dados locais · ciclo de 3 minutos</span></div>
+      </section>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+</body>
+</html>

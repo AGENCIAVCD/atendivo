@@ -1,0 +1,75 @@
+name: Build Atendivo Windows
+
+on:
+  push:
+    branches:
+      - renan/atendivo-windows
+    tags:
+      - atendivo-v*
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: atendivo-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build x64 installer
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/atendivo-windows
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Use Node 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/atendivo-windows/package-lock.json
+
+      - name: Install Electron and build tools
+        run: npm ci
+
+      - name: Install local WhatsApp reader dependencies
+        run: npm ci --prefix agent --omit=dev
+
+      - name: Bundle a private Node runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force agent/runtime | Out-Null
+          Copy-Item (Get-Command node).Source agent/runtime/node.exe -Force
+
+      - name: Verify app and privacy filters
+        run: npm test
+
+      - name: Confirm tag matches app version
+        if: startsWith(github.ref, 'refs/tags/atendivo-v')
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $expected = "atendivo-v$version"
+          if ($env:GITHUB_REF_NAME -ne $expected) { throw "Tag $env:GITHUB_REF_NAME diverge da versão $version (esperado $expected)." }
+
+      - name: Build Windows installer
+        if: startsWith(github.ref, 'refs/tags/atendivo-v')
+        run: npm run release:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build branch preview
+        if: startsWith(github.ref, 'refs/heads/') || github.event_name == 'workflow_dispatch'
+        run: npm run dist:win
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Atendivo-Windows-Setup
+          path: apps/atendivo-windows/dist/Atendivo-Windows-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
