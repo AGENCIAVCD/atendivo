@@ -53,6 +53,6 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
     },
-    "publish": [{ "provider": "github", "owner": "AGENCIAVCD", "repo": "atendivo", "releaseType": "release" }]
+    "publish": [{ "provider": "github", "owner": "AGENCIAVCD", "repo": "atendivo", "releaseType": "release", "tagNamePrefix": "atendivo-v" }]
   }
 }

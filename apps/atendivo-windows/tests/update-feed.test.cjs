@@ -12,6 +12,14 @@ test('separa tags Atendivo e compara versões sem erro de ordem decimal', () => 
   assert.equal(compareVersion('1.4.9', '1.5.0'), -1);
 });
 
+test('configura o publisher GitHub para publicar exatamente a família de tags do atualizador', () => {
+  const publish = require('../package.json').build.publish[0];
+  assert.equal(publish.provider, 'github');
+  assert.equal(publish.owner, 'AGENCIAVCD');
+  assert.equal(publish.repo, 'atendivo');
+  assert.equal(publish.tagNamePrefix, 'atendivo-v');
+});
+
 test('seleciona somente release estável Atendivo com o instalador e latest.yml', async () => {
   const releases = [
     {tag_name: 'crm-v9.0.0', assets: [{name: 'latest.yml'}, {name: 'Atendivo-Windows-Setup.exe'}]},
