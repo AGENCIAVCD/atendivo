@@ -20,6 +20,17 @@ test('configura o publisher GitHub para publicar exatamente a família de tags d
   assert.equal(publish.tagNamePrefix, 'atendivo-v');
 });
 
+test('workflow publica o instalador e o mapa diferencial na mesma release estável', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  let workspace = __dirname;
+  while (workspace !== path.dirname(workspace) && !fs.existsSync(path.join(workspace, '.github', 'workflows', 'atendivo-windows.yml'))) workspace = path.dirname(workspace);
+  const workflow = fs.readFileSync(path.join(workspace, '.github', 'workflows', 'atendivo-windows.yml'), 'utf8');
+  assert.match(workflow, /tags:\s*\n\s*- atendivo-v\*/u);
+  assert.match(workflow, /Atendivo-Windows-Setup\.exe\.blockmap/u);
+  assert.match(workflow, /gh release upload/u);
+});
+
 test('seleciona somente release estável Atendivo com o instalador e latest.yml', async () => {
   const releases = [
     {tag_name: 'crm-v9.0.0', assets: [{name: 'latest.yml'}, {name: 'Atendivo-Windows-Setup.exe'}]},

@@ -62,6 +62,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Publish differential update map
+        if: startsWith(github.ref, 'refs/tags/atendivo-v')
+        shell: pwsh
+        run: gh release upload $env:GITHUB_REF_NAME .\dist\Atendivo-Windows-Setup.exe.blockmap --repo AGENCIAVCD/atendivo --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build branch preview
         if: startsWith(github.ref, 'refs/heads/') || github.event_name == 'workflow_dispatch'
         run: npm run dist:win
