@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld('atendivo', Object.freeze({
   resolve: id => ipcRenderer.invoke('app:resolve', id),
   defer: id => ipcRenderer.invoke('app:defer', id),
   checkForUpdates: () => ipcRenderer.invoke('app:check-updates'),
+  toggleAlerts: enabled => ipcRenderer.invoke('app:toggle-alerts', enabled),
+  groupRemovalPreview: phone => ipcRenderer.invoke('app:group-removal-preview', phone),
+  groupRemovalExecute: input => ipcRenderer.invoke('app:group-removal-execute', input),
+  groupRemovalStatus: id => ipcRenderer.invoke('app:group-removal-status', id),
   onUpdate: callback => {
     if (typeof callback !== 'function') return () => {};
     const listener = (_event, value) => callback(value);

@@ -35,6 +35,8 @@
         </div>
         <div class="top-actions">
           <span class="connection-pill" id="connection-status"><i></i>Iniciando leitor</span>
+          <button class="icon-button alerts-button" id="alerts-button" type="button" title="Alternar avisos locais" aria-label="Alternar avisos locais" aria-pressed="true">♧</button>
+          <button class="outline-button" id="staff-removal-open" type="button">Saída de colaborador</button>
           <button class="icon-button" id="refresh-button" type="button" title="Atualizar a leitura" aria-label="Atualizar a leitura">↻</button>
           <button class="icon-button" id="update-button" type="button" title="Verificar atualizações" aria-label="Verificar atualizações">⟳</button>
         </div>
@@ -83,6 +85,13 @@
         </div>
         <div class="footer-note"><span>O Atendivo não envia mensagens pelo WhatsApp.</span><span>Dados locais · ciclo de 3 minutos</span></div>
       </section>
+      <dialog class="staff-removal-dialog" id="staff-removal-dialog" aria-labelledby="staff-removal-title">
+        <div class="dialog-head"><div><div class="eyebrow subtle">GESTÃO DE PARTICIPANTES</div><h2 id="staff-removal-title">Saída de colaborador</h2><p>Confira o telefone e cada grupo antes de iniciar.</p></div><button id="staff-removal-close" class="icon-button" type="button" aria-label="Fechar">×</button></div>
+        <form id="staff-removal-form"><label for="staff-removal-phone">Telefone com código do país</label><div class="staff-removal-phone"><input id="staff-removal-phone" type="tel" inputmode="tel" autocomplete="off" placeholder="+55 11 99999-9999" required><button id="staff-removal-preview" class="outline-button" type="submit">Conferir grupos</button></div></form>
+        <p class="staff-removal-note"><strong>Prévia sem alterações.</strong> A lista considera grupos VCD + em que a conta conectada consta como administradora. Nenhuma mensagem será enviada; a remoção só começa após sua confirmação.</p>
+        <section id="staff-removal-review" hidden><div class="staff-removal-summary"><h3>Grupos elegíveis</h3><span id="staff-removal-count"></span></div><p id="staff-removal-excluded" class="staff-removal-excluded"></p><div class="staff-removal-controls"><span>Revise a seleção grupo por grupo.</span><button id="staff-removal-select-all" class="outline-button" type="button">Desmarcar todos</button></div><div id="staff-removal-groups" class="staff-removal-groups"></div><label id="staff-removal-unverified-row" class="staff-removal-check" hidden><input id="staff-removal-unverified-confirm" type="checkbox"><span id="staff-removal-unverified"></span></label><div class="staff-removal-confirm"><label for="staff-removal-last4">Digite os quatro últimos dígitos: <strong id="staff-removal-last4-hint"></strong></label><input id="staff-removal-last4" type="text" inputmode="numeric" maxlength="4" autocomplete="off"><label class="staff-removal-check"><input id="staff-removal-explicit-confirm" type="checkbox"><span>Confirmo que revisei os grupos selecionados e quero remover esta pessoa somente deles.</span></label><button id="staff-removal-execute" class="primary-button" type="button" disabled>Remover dos grupos selecionados</button></div></section>
+        <p id="staff-removal-status" class="staff-removal-status" role="status" aria-live="polite"></p><div id="staff-removal-results" class="staff-removal-results" hidden></div>
+      </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>
   </div>

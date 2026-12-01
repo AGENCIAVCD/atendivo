@@ -1,12 +1,13 @@
 'use strict';
-const {app, BrowserWindow, ipcMain, Menu, Tray, nativeImage} = require('electron');
+const {app, BrowserWindow, ipcMain, Menu, Tray, Notification, nativeImage} = require('electron');
 const {fork} = require('node:child_process');
 const {randomBytes} = require('node:crypto');
-const {existsSync, mkdirSync, writeFileSync, appendFileSync} = require('node:fs');
+const {existsSync, mkdirSync, writeFileSync, readFileSync, renameSync, appendFileSync} = require('node:fs');
 const path = require('node:path');
 const {autoUpdater} = require('electron-updater');
 const {isProfessionalGroup, makeSnapshot} = require('./policy.cjs');
 const {findLatestRelease, releaseFeedUrl, compareVersion} = require('./release-feed.cjs');
+const {createAlertMonitor} = require('./alerts.cjs');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -17,6 +18,13 @@ let agentPort = 0;
 let token = '';
 let quitting = false;
 let updateState = {status: 'checking', version: ''};
+let alertsEnabled = true;
+const alertMonitor = createAlertMonitor({notify: event => {
+  if (!alertsEnabled || !Notification.isSupported()) return;
+  const notice = new Notification({title: event.title, body: event.body, silent: false});
+  notice.on('click', showWindow);
+  notice.show();
+}});
 const safeId = id => /^[a-f0-9]{32}$/u.test(String(id || ''));
 
 function emitUpdate(value) {
@@ -59,7 +67,9 @@ function startAgent() {
     ATENDIVO_TOKEN: token,
     ATENDIVO_PORT: '0',
     AI_PROVIDER: 'off',
-    AI_MODEL: ''
+    AI_MODEL: '',
+    ATENDIVO_VERSION: app.getVersion(),
+    ATENDIVO_BUILD: app.getVersion()
   };
   const child = fork(entry, [], {execPath: nodeExe, execArgv: [], cwd: path.dirname(entry), env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true});
   agent = child;
@@ -118,11 +128,18 @@ async function bootstrapOnFirstRun() {
 }
 
 async function getSnapshot() {
-  const state = await requestAgent('/api/state');
-  const qrInfo = await requestAgent('/api/qr').catch(() => ({state: 'idle', qr: null}));
-  const connection = state.connection || {};
-  const qr = qrInfo.qr && qrInfo.qr.image ? qrInfo.qr.image : '';
-  return makeSnapshot(state, {connection, qrState: qrInfo.state, qrImage: qr, now: Date.now()});
+  try {
+    const state = await requestAgent('/api/state');
+    const qrInfo = await requestAgent('/api/qr').catch(() => ({state: 'idle', qr: null}));
+    const alerts = await requestAgent('/api/alerts').catch(() => ({ids: []}));
+    const connection = state.connection || {};
+    const qr = qrInfo.qr && qrInfo.qr.image ? qrInfo.qr.image : '';
+    alertMonitor.update({alertIds: alerts.ids || [], items: state.items || [], connectionState: connection.state || 'idle', enabled: alertsEnabled});
+    return Object.assign(makeSnapshot(state, {connection, qrState: qrInfo.state, qrImage: qr, now: Date.now()}), {alertsEnabled});
+  } catch (error) {
+    alertMonitor.update({connectionState: 'error', serviceUp: false, enabled: alertsEnabled});
+    throw error;
+  }
 }
 
 function trustedFrame(event) {
@@ -155,6 +172,27 @@ function registerIPC() {
     return getSnapshot();
   });
   handle('app:check-updates', checkForUpdates);
+  handle('app:toggle-alerts', enabled => {
+    if (typeof enabled !== 'boolean') throw new Error('Escolha de avisos inválida.');
+    alertsEnabled = enabled;
+    const file = path.join(app.getPath('userData'), 'alerts-enabled.json');
+    const temp = file + '.tmp';
+    writeFileSync(temp, JSON.stringify({enabled}), {mode: 0o600});
+    renameSync(temp, file);
+    return {enabled: alertsEnabled};
+  });
+  handle('app:group-removal-preview', async phone => {
+    if (typeof phone !== 'string' || phone.length > 40) throw new Error('Informe um telefone internacional válido.');
+    return requestAgent('/api/group-removal/preview', {method: 'POST', body: {phone}});
+  });
+  handle('app:group-removal-execute', async input => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Confirmação inválida.');
+    return requestAgent('/api/group-removal/execute', {method: 'POST', body: input});
+  });
+  handle('app:group-removal-status', async id => {
+    if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(id)) throw new Error('Execução inválida.');
+    return requestAgent('/api/group-removal/jobs/' + id);
+  });
 }
 
 function showWindow() {
@@ -250,6 +288,7 @@ function updaterConfigForRuntime() {
 
 app.on('second-instance', showWindow);
 app.whenReady().then(async () => {
+  try { alertsEnabled = JSON.parse(readFileSync(path.join(app.getPath('userData'), 'alerts-enabled.json'), 'utf8')).enabled !== false; } catch { alertsEnabled = true; }
   registerIPC();
   createTray();
   try {

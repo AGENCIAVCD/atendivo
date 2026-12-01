@@ -1,5 +1,7 @@
-import makeSocket,{initAuthCreds,BufferJSON,proto,Browsers,DisconnectReason} from '@whiskeysockets/baileys';
+import makeSocket,{initAuthCreds,BufferJSON,proto,DisconnectReason} from '@whiskeysockets/baileys';
+import {enqueueMedia} from './media.mjs';
 import QR from 'qrcode';
+import {randomUUID} from 'node:crypto';
 import pino from 'pino';
 import {key} from './store.mjs';
 import {DAY} from './rules.mjs';
@@ -13,8 +15,8 @@ export function selfAddress(user) {
 }
 export async function notifySelf(){throw Error('WhatsApp em modo somente leitura.');}
 export function sqlAuth(store) {
-  const db=store.db,get=k=>{const v=db.prepare('SELECT v FROM auth WHERE k=?').get(k)?.v;return v?JSON.parse(v,BufferJSON.reviver):undefined;};
-  const put=(k,v)=>v==null?db.prepare('DELETE FROM auth WHERE k=?').run(k):db.prepare('INSERT OR REPLACE INTO auth VALUES(?,?)').run(k,JSON.stringify(v,BufferJSON.replacer));
+  const ns=store.meta('authNamespace')||'', db=store.db,get=k=>{const v=db.prepare('SELECT v FROM auth WHERE k=?').get(ns+k)?.v;return v?JSON.parse(v,BufferJSON.reviver):undefined;};
+  const put=(k,v)=>v==null?db.prepare('DELETE FROM auth WHERE k=?').run(ns+k):db.prepare('INSERT OR REPLACE INTO auth VALUES(?,?)').run(ns+k,JSON.stringify(v,BufferJSON.replacer));
   const creds=get('creds')||initAuthCreds();
   return {state:{creds,keys:{
     async get(t,ids){const out={};for(const id of ids){let v=get(JSON.stringify([t,id]));if(v&&t==='app-state-sync-key')v=proto.Message.AppStateSyncKeyData.fromObject(v);if(v)out[id]=v;}return out;},
@@ -30,6 +32,7 @@ export class Reader {
     if(this.cid(l)===dst)return;
     if(this.names.has(src)&&!this.names.has(dst))this.names.set(dst,this.names.get(src));
     db.prepare('INSERT OR REPLACE INTO aliases VALUES(?,?)').run(src,dst);
+    db.prepare('UPDATE chats SET dirty=1 WHERE id IN (SELECT DISTINCT chat FROM msgs WHERE sender IN (?,?))').run(src,dst);
     const old=db.prepare('SELECT * FROM chats WHERE id=?').get(src);if(!old)return;
     const current=db.prepare('SELECT * FROM chats WHERE id=?').get(dst);
     this.s.chat(dst,current?.name||old.name,old.kind);
@@ -51,11 +54,23 @@ export class Reader {
     const j=clean(r.id);if((!group(j)&&!pn(j)&&!lid(j))||selfSet(user).has(j))return;
     const id=this.cid(j);this.s.chat(id,r.subject||r.name||this.names.get(id)||'',group(j)?'group':'direct');
   }
+  edit(k,msg,timestamp){
+    const chat=this.cid(k.remoteJid);
+    if(this.permitidos&&!this.permitidos.has(chat))return;
+    if(!this.s.db.prepare('SELECT 1 FROM chats WHERE id=?').get(chat))return;
+    const protocol=msg.protocolMessage,item=msg.editedMessage?.message||protocol?.editedMessage;
+    const part=item?.documentWithCaptionMessage?.message||item;
+    if(!part)return;
+    const typed=part.extendedTextMessage||part.imageMessage||part.videoMessage||part.documentMessage;
+    if(typed?.viewOnce||typed?.contextInfo?.expiration)return;
+    this.s.applyEdit(chat,protocol?.key?.id||k.id,part.conversation??typed?.text??typed?.caption,Number(protocol?.timestampMs)||Number(timestamp)*1000||Date.now());
+  }
   message(row,user,now=Date.now()){
     const k=row.key||{},j=clean(k.remoteJid),alt=clean(k.remoteJidAlt),self=selfSet(user);
     if(!self.size||(!pn(j)&&!lid(j)&&!group(j))||self.has(j)||self.has(alt)||!k.id)return;
     this.learn(j,alt);this.learn(k.participant,k.participantAlt);
-    const msg=row.message||{},chat=this.cid(j);
+    const rawMsg=row.message||{},msg=rawMsg.documentWithCaptionMessage?.message||rawMsg,chat=this.cid(j);
+    if(msg.editedMessage||msg.protocolMessage?.editedMessage){this.edit(k,msg,row.messageTimestamp);return;}
     if(msg.protocolMessage?.type===0){const revoked=msg.protocolMessage.key?.id;if(revoked)this.s.forget(chat,revoked);return;}
     const at=Number(row.messageTimestamp)*1000;
     if(!Number.isSafeInteger(at)||at<now-30*DAY||at>now+300000)return;
@@ -77,24 +92,32 @@ export class Reader {
     const directed=(ctx.mentionedJid||[]).some(x=>self.has(clean(x)))||self.has(participant)||wasMine;
     const mentions=(ctx.mentionedJid||[]).map(clean).filter(Boolean);const addressed=participant||(mentions.length===1?mentions[0]:'');
     const target=addressed&&!self.has(addressed)?this.cid(addressed):'';
-    this.s.ingest({chat:id,id:k.id,mine:k.fromMe,body,at,sender:isGroup&&k.participant?this.cid(k.participant):id,quoted,target,directed,media:!!media});
+    if(isGroup&&!k.fromMe&&k.participant&&typeof row.pushName==='string'&&row.pushName.trim()){
+      const participant=this.cid(k.participant),label=(this.names.get(participant)||row.pushName).trim().slice(0,80);
+      this.s.db.prepare("INSERT INTO participant_labels VALUES(?,?,'whatsapp') ON CONFLICT(sender) DO UPDATE SET name=CASE WHEN participant_labels.source='whatsapp' THEN excluded.name ELSE participant_labels.name END").run(participant,label);
+    }
+    this.s.ingest({chat:id,id:k.id,mine:k.fromMe,body,at,sender:isGroup&&k.participant?(this.senderId?.(k.participant)||this.cid(k.participant)):id,quoted,target,directed,media:!!media});
+    this.s.meta('lastReceipt',now);
+    if(media){const kind=msg.audioMessage?'audio':msg.imageMessage?'image':msg.videoMessage?'video':'document';enqueueMedia(this.s.db,id,row,kind,media);}
   }
 }
 export class Bridge {
   constructor(store,factory=makeSocket){
-    this.s=store;this.factory=factory;this.reader=new Reader(store);this.state='idle';this.qr=null;this.timer=null;this.attempt=0;this.socket=null;this.generation=0;this.groupSync=null;this.onIngest=null;
+    this.s=store;this.factory=factory;this.reader=new Reader(store);this.state='idle';this.qr=null;this.timer=null;this.attempt=0;this.socket=null;this.generation=0;this.groupSync=null;this.onIngest=null;this.onHistory=null;this.groupIds=new Map();store.db.exec('CREATE TABLE IF NOT EXISTS connection_events(seq INTEGER PRIMARY KEY,at INTEGER NOT NULL,state TEXT NOT NULL,code INTEGER NOT NULL)');
   }
-  status(){return {state:this.state,groupSync:this.groupSync,groupStatus:this.s.meta('groupStatus')||'pending',history:this.s.meta('history')||'pending'};}
+  record(state,code=0){this.s.db.prepare('INSERT INTO connection_events(at,state,code) VALUES(?,?,?)').run(Date.now(),state,Number(code)||0);}
+  status(){return {state:this.state,knownOwner:!!this.s.meta('owner'),lastReceipt:Number(this.s.meta('lastReceipt'))||null,lastDisconnect:this.s.db.prepare("SELECT seq,at,state,code FROM connection_events WHERE state!='online' ORDER BY seq DESC LIMIT 1").get()||null,groupSync:this.groupSync,groupStatus:this.s.meta('groupStatus')||'pending',history:this.s.meta('history')||'pending'};}
   getQR(){return this.qr&&Date.now()<this.qr.expires?this.qr:null;}
   ownerConnected(){try{return this.state==='online' && key(selfAddress(this.socket?.user))===this.s.meta('owner');}catch{return false;}}
   canSend(){return false;}
   async send(){throw Error('WhatsApp em modo somente leitura.');}
-  resume(){if(sqlAuth(this.s).state.creds.me?.id||this.s.meta('monitorEnabled')==='1')this.connect();}
+  resume(){if(this.s.meta('pairRequired')){this.state='relink';return;}if(sqlAuth(this.s).state.creds.me?.id||this.s.meta('monitorEnabled')==='1')this.connect();}
   connect(){
     if(this.socket||this.timer||this.state==='mismatch')return;
+    this.groupIds.clear();this.reader.permitidos?.clear();
     const epoch=++this.generation,auth=sqlAuth(this.s);
     this.state='connecting';this.qr=null;
-    let sock;try{sock=this.factory({auth:auth.state,logger:pino({level:'silent'}),browser:Browsers.ubuntu('Desktop'),markOnlineOnConnect:false,syncFullHistory:true,printQRInTerminal:false,getMessage:async()=>undefined});}catch{this.state='error';return;}
+    let sock;try{sock=this.factory({auth:auth.state,logger:pino({level:'silent'}),browser:['Atendivo','Desktop','1.0.0'],markOnlineOnConnect:false,syncFullHistory:true,printQRInTerminal:false,getMessage:async()=>undefined});}catch{this.record('startup_error');this.state='error';return;}
     this.socket=sock;
     const current=()=>this.socket===sock&&epoch===this.generation;
     const allowed=()=>{if(!current()||!sock.user?.id)return false;try{const a=key(selfAddress(sock.user));return !this.s.meta('owner')||this.s.meta('owner')===a;}catch{return false;}};
@@ -102,15 +125,15 @@ export class Bridge {
     sock.ev.on('creds.update',()=>{if(current())auth.save();});
     on('contacts.upsert',rows=>rows.forEach(r=>this.reader.contact(r,sock.user)));
     on('contacts.update',rows=>rows.forEach(r=>this.reader.contact(r,sock.user)));
-    for(const n of ['chats.upsert','chats.update','groups.upsert','groups.update'])on(n,rows=>rows.forEach(r=>this.reader.room(r,sock.user)));
+    for(const n of ['chats.upsert','chats.update','groups.upsert','groups.update'])on(n,rows=>rows.forEach(r=>this.observeRoom(r,sock.user)));
     on('messaging-history.set',e=>{for(const m of e.lidPnMappings||[])this.reader.learn(m.lid,m.pn);
-      for(const r of e.contacts||[])this.reader.contact(r,sock.user);for(const r of e.chats||[])this.reader.room(r,sock.user);
+      for(const r of e.contacts||[])this.reader.contact(r,sock.user);for(const r of e.chats||[])this.observeRoom(r,sock.user);
       for(const r of [...(e.messages||[])].sort((a,b)=>Number(a.messageTimestamp)-Number(b.messageTimestamp)))this.reader.message(r,sock.user);
-      this.s.meta('history',e.isLatest?'received':'partial');});
+      this.s.meta('history',e.isLatest?'received':'partial');this.onHistory?.(e);});
     on('messages.upsert',e=>e.messages.forEach(r=>this.reader.message(r,sock.user)));
     on('messages.delete',e=>{for(const k of e.keys||[])this.s.forget(this.reader.cid(k.remoteJid),k.id);if(e.all&&e.jid)this.s.db.prepare('DELETE FROM chats WHERE id=?').run(this.reader.cid(e.jid));});
     on('chats.delete',rows=>rows.forEach(j=>this.s.db.prepare('DELETE FROM chats WHERE id=?').run(this.reader.cid(j))));
-    on('messages.update',rows=>{for(const r of rows){if(r.update.message===null||r.update.message?.protocolMessage?.type===0)this.s.forget(this.reader.cid(r.key.remoteJid),r.update.message?.protocolMessage?.key?.id||r.key.id);else if(r.update.message?.editedMessage||r.update.message?.protocolMessage?.editedMessage){this.s.forget(this.reader.cid(r.key.remoteJid),r.key.id);}}});
+    on('messages.update',rows=>{for(const r of rows){if(r.update.message===null||r.update.message?.protocolMessage?.type===0)this.s.forget(this.reader.cid(r.key.remoteJid),r.update.message?.protocolMessage?.key?.id||r.key.id);else if(r.update.message?.editedMessage||r.update.message?.protocolMessage?.editedMessage){this.reader.edit(r.key,r.update.message,r.update.messageTimestamp);}}});
     sock.ev.on('connection.update',async u=>{
       if(!current())return;
       if(u.qr){const version=Symbol();this.qrVersion=version;this.state='qr';this.qr=null;
@@ -118,13 +141,14 @@ export class Bridge {
         if(current()&&this.state==='qr'&&version===this.qrVersion)this.qr={image,expires:Date.now()+45000};}catch{}}
       if(u.connection==='open'&&current()){
         let owner;try{owner=key(selfAddress(sock.user));}catch{}
-        if(!owner||(this.s.meta('owner')&&this.s.meta('owner')!==owner)){this.stop();this.state='mismatch';return;}
-        this.s.meta('owner',owner);this.attempt=0;this.state='online';this.qr=null;await this.groups();
+        if(!owner||(this.s.meta('owner')&&this.s.meta('owner')!==owner)){this.s.meta('pairRequired','wrong_account');this.record('wrong_account');this.stop();this.state='mismatch';return;}
+        this.s.meta('owner',owner);this.s.meta('pairRequired','');this.record('online');this.attempt=0;this.state='online';this.qr=null;await this.groups();
       }
       if(u.connection==='close'&&current()){
         this.socket=null;this.qr=null;const code=u.lastDisconnect?.error?.output?.statusCode;
-        if(code===DisconnectReason.loggedOut||code===DisconnectReason.badSession){this.s.db.exec('DELETE FROM auth');this.state='relink';return;}
-        if(code===DisconnectReason.connectionReplaced){this.state='relink';return;}
+        const denied=code===DisconnectReason.loggedOut||code===DisconnectReason.badSession;
+        this.record(denied?'invalid_session':code===DisconnectReason.connectionReplaced?'replaced':'transport',code);
+        if(denied||code===DisconnectReason.connectionReplaced){this.s.meta('pairRequired',denied?'invalid':'replaced');this.state='relink';return;}
         const paired=!!auth.state.creds.me?.id;
         if(!paired && code!==DisconnectReason.restartRequired && this.s.meta('monitorEnabled')!=='1'){this.state='idle';return;}
         this.state='reconnecting';const wait=Math.min(60000,1000*2**Math.min(this.attempt++,6));
@@ -132,15 +156,24 @@ export class Bridge {
       }
     });
   }
+  observeRoom(r,user){
+    this.reader.room(r,user);
+    const chat=this.reader.cid(r.id);
+    if(!group(r.id)||!this.s.db.prepare("SELECT 1 FROM chats WHERE id=? AND category='work' AND watch=1").get(chat)){this.groupIds.delete(chat);return;}
+    this.groupIds.set(chat,r.id);
+    for(const v of r.messages||[])this.onAnchor?.(chat,r.id,v.message);
+  }
   async groups(){
     const sock=this.socket;if(!this.ownerConnected())return;
-    try{const rows=await sock.groupFetchAllParticipating();if(this.socket!==sock||!this.ownerConnected())return;this.s.tx(()=>Object.values(rows).forEach(r=>this.reader.room(r,sock.user)));this.groupSync=Date.now();this.s.meta('groupStatus','ok');}
+    try{const rows=await sock.groupFetchAllParticipating();if(this.socket!==sock||!this.ownerConnected())return;this.s.tx(()=>{this.groupIds.clear();this.reader.permitidos?.clear();Object.values(rows).forEach(r=>this.observeRoom(r,sock.user));});this.groupSync=Date.now();this.s.meta('groupStatus','ok');}
     catch{this.s.meta('groupStatus','partial');}
   }
   pair(){
     if(this.state==='online'&&this.ownerConnected())return;
     if((this.state==='qr'&&this.getQR())||this.state==='connecting')return;
-    if(this.socket||this.timer)this.stop();
+    if(this.socket||this.timer||this.state==='mismatch')this.stop();
+    const reason=this.s.meta('pairRequired');
+    if(reason){this.s.tx(()=>{if(reason!=='replaced')this.s.meta('authNamespace',randomUUID()+':');this.s.meta('pairRequired','');});}
     this.connect();
   }
   stop(){this.generation++;clearTimeout(this.timer);this.timer=null;const s=this.socket;this.socket=null;this.qr=null;this.state='idle';if(s)s.end(undefined);}
